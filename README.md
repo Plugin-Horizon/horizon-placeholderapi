@@ -121,6 +121,9 @@ exact output formats are not in the PlaceholderAPI repository. The formats here 
 | `%server_online%` | the number of players online |
 | `%server_max_players%` | `max-players` from server.properties (default 20) |
 | `%server_motd%` | `motd` from server.properties, `&` codes as written |
+| `%server_tps_1%`, `_5`, `_15`, `%server_tps_colored%`, `%server_tps_{1,5,15}_colored%` | rolling mean over 1/5/15 min of one-second samples, capped at 20, two decimals; colored: `§a` above 18, `§e` above 16, else `§c` |
+| `%server_uptime%` | time since the mod's first tick, `1d 2h 3m 4s` (PlaceholderAPI `TimeUtil.getTime`) |
+| `%server_unique_joins%` | distinct players seen joining since the mod was installed (`plugins/PlaceholderAPI/unique_joins.txt`; no engine call for the whole user cache) |
 | `%server_tps%` | ticks a second, two decimals (`20.00`; lower when the ticks take over 50 ms) |
 | `%server_time_<pattern>%` | the local time in a `SimpleDateFormat`-style pattern (below) |
 

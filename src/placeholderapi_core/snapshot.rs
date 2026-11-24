@@ -2,6 +2,7 @@
 //! engine every tick by the glue. The expansions never call the engine themselves, so they work
 //! from any thread and in the tests.
 
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 /// The state shared by the glue (writer) and the built-in expansions (readers).
@@ -57,7 +58,18 @@ pub struct Snapshot {
     pub max_players: i64,
     /// The motd from server.properties, colour codes included.
     pub motd: String,
+    /// When this snapshot first saw a tick (epoch ms); 0 before. `%server_uptime%` counts from it.
+    pub started_ms: i64,
+    /// One `(epoch ms, tps)` sample per second, the last 15 minutes (`%server_tps_5%`, `%server_tps_15%`).
+    pub tps_samples: VecDeque<(i64, f64)>,
+    /// Every player this server has seen join (`%server_unique_joins%`); the glue loads and saves it.
+    pub seen: HashSet<u128>,
+    /// `seen` grew since the glue last saved it.
+    pub seen_dirty: bool,
 }
+
+/// How many one-second samples `%server_tps_15%` averages.
+pub const TPS_WINDOW_SECS: usize = 900;
 
 impl Default for Snapshot {
     fn default() -> Snapshot {
@@ -66,6 +78,10 @@ impl Default for Snapshot {
             tps: FULL_TPS,
             max_players: DEFAULT_MAX_PLAYERS,
             motd: String::new(),
+            started_ms: 0,
+            tps_samples: VecDeque::new(),
+            seen: HashSet::new(),
+            seen_dirty: false,
         }
     }
 }
@@ -112,6 +128,36 @@ impl Snapshot {
                 _ => {}
             }
         }
+    }
+
+    /// Notes the time of this tick: the start for the uptime, a tps sample per second, and the players
+    /// seen for the unique-join count.
+    pub fn observe(&mut self, now_ms: i64) {
+        if self.started_ms == 0 {
+            self.started_ms = now_ms;
+        }
+        let due = self.tps_samples.back().map_or(true, |&(t, _)| now_ms - t >= 1000);
+        if due {
+            self.tps_samples.push_back((now_ms, self.tps));
+            while self.tps_samples.len() > TPS_WINDOW_SECS {
+                self.tps_samples.pop_front();
+            }
+        }
+        let ids: Vec<u128> = self.players.iter().map(|p| p.uuid).collect();
+        for id in ids {
+            if self.seen.insert(id) {
+                self.seen_dirty = true;
+            }
+        }
+    }
+
+    /// The mean tps of the last `secs` seconds of samples (the current tps when there are none).
+    pub fn tps_average(&self, secs: usize) -> f64 {
+        let n = self.tps_samples.len().min(secs);
+        if n == 0 {
+            return self.tps;
+        }
+        self.tps_samples.iter().rev().take(n).map(|&(_, t)| t).sum::<f64>() / n as f64
     }
 
     pub fn player(&self, uuid: u128) -> Option<&PlayerSnap> {

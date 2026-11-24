@@ -249,6 +249,12 @@ fn read_properties(host: &mut dyn ServerHost) -> bool {
         _ => PathBuf::from("."),
     };
     read_config(&server_dir);
+    let seen = server_dir.join("plugins").join("PlaceholderAPI").join("unique_joins.txt");
+    if let Ok(text) = std::fs::read_to_string(&seen) {
+        let mut snap = live();
+        snap.seen.extend(text.lines().filter_map(|l| u128::from_str_radix(l.trim(), 16).ok()));
+    }
+    *SEEN_FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(seen);
     if let Ok(text) = std::fs::read_to_string(server_dir.join("server.properties")) {
         live().set_properties(&text);
     }
@@ -470,12 +476,25 @@ fn info(identifier: &str) -> Vec<Reply> {
     }
 }
 
+/// Where `%server_unique_joins%` keeps the players it has seen (one hex UUID a line).
+static SEEN_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 /// Rebuilds the player snapshot the built-in expansions read.
 fn refresh(host: &mut dyn ServerHost) {
     let handles = host.players().server_players();
     let players: Vec<PlayerSnap> = handles.into_iter().map(|p| player_snap(&*host, p)).collect();
     let (rate, mspt) = host.tick_stats();
-    live().update(players, rate, mspt);
+    let mut snap = live();
+    snap.update(players, rate, mspt);
+    snap.observe(clock_now().0);
+    if snap.seen_dirty {
+        snap.seen_dirty = false;
+        let text: String = snap.seen.iter().map(|id| format!("{id:032x}\n")).collect();
+        drop(snap);
+        if let Some(file) = SEEN_FILE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let _ = std::fs::write(file, text);
+        }
+    }
 }
 
 /// Answers one line to the command's source: a player, or the console (arismoko's feedback goes
