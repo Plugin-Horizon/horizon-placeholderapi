@@ -178,6 +178,16 @@ What does not work yet on arismoko/horizon (each is marked `TODO(arismoko-api: .
 - Placeholder values come from a snapshot taken at each tick start (up to 50 ms old; a player who joins sees none until the next tick), because the API functions take no host.
 - `/papi cmdparse` from a command block or function does nothing (no entity to run the command as).
 
+## Provider expansions (round 5)
+
+`vault`, `luckperms`, `essentials`, `discord` and `discordsrv` are registered with the built-ins and answer from data our
+mods have: the groups a permission provider published (`%vault_group%`, `%vault_groups%`, `%luckperms_primary_group_name%`),
+the vault economy (`%vault_eco_balance%`, `_fixed`, `_formatted`, `_commas`), the player's abilities and nickname
+(`%essentials_nickname%`, `_fly`, `_godmode`, `_safe_online_players`) and DiscordSRV's `accounts.aof`
+(`%discord_linked%`, `%discord_user_id%`, `%discord_linked_count%`). Prefix and suffix placeholders answer an empty text
+(the original's answer without a chat provider) until the engine can read provider meta (ENGINE_NEEDS `permission_meta`).
+Other mods can register richer expansions of the same identifier after unregistering these.
+
 ## Licence and origin
 
 GPL-3.0-or-later (LICENSE). NOTICE names the PlaceholderAPI authors whose code the port follows and

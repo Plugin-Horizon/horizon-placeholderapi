@@ -1,0 +1,217 @@
+//! Written for this port after the placeholder names of the `vault`, `luckperms`, `essentials` and `discordsrv`
+//! expansions (no code copied). They answer from what the glue read each tick: the groups a permission provider
+//! published, the vault economy's balance, the player's abilities and DiscordSRV's linked-accounts file.
+//! A name this module cannot answer stays unanswered, so the text keeps `%identifier_params%` as in PlaceholderAPI.
+
+use super::expansion::Expansion;
+use super::snapshot::{Live, PlayerSnap, Snapshot};
+use super::{BUILTIN_AUTHOR, VERSION};
+
+/// Which of the provider-backed expansions an [`Hook`] is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Vault,
+    LuckPerms,
+    Essentials,
+    /// `discord` and `discordsrv` are the same expansion under two identifiers.
+    Discord(&'static str),
+}
+
+pub struct Hook {
+    live: Live,
+    kind: Kind,
+}
+
+impl Hook {
+    pub fn new(live: Live, kind: Kind) -> Hook {
+        Hook { live, kind }
+    }
+}
+
+impl Expansion for Hook {
+    fn identifier(&self) -> &str {
+        match self.kind {
+            Kind::Vault => "vault",
+            Kind::LuckPerms => "luckperms",
+            Kind::Essentials => "essentials",
+            Kind::Discord(id) => id,
+        }
+    }
+    fn author(&self) -> &str {
+        BUILTIN_AUTHOR
+    }
+    fn version(&self) -> &str {
+        VERSION
+    }
+    fn placeholders(&self) -> Vec<String> {
+        let names: &[&str] = match self.kind {
+            Kind::Vault => &[
+                "eco_balance", "eco_balance_fixed", "eco_balance_formatted", "eco_balance_commas", "group", "rank", "groups",
+                "prefix", "suffix", "groupprefix", "groupsuffix", "rankprefix", "ranksuffix",
+            ],
+            Kind::LuckPerms => &["primary_group_name", "groups", "inherited_groups", "prefix", "suffix", "context_server"],
+            Kind::Essentials => &["nickname", "fly", "godmode", "safe_online_players"],
+            Kind::Discord(_) => &["linked", "user_id", "linked_count"],
+        };
+        names.iter().map(|n| format!("%{}_{n}%", self.identifier())).collect()
+    }
+    fn on_request(&self, player: Option<u128>, params: &str) -> Option<String> {
+        let snap = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        answer(&snap, self.kind, player, params)
+    }
+}
+
+fn answer(snap: &Snapshot, kind: Kind, player: Option<u128>, params: &str) -> Option<String> {
+    // Server-wide values first: they need no player.
+    match (kind, params) {
+        (Kind::Essentials, "safe_online_players") => return Some(snap.players.len().to_string()),
+        (Kind::Discord(_), "linked_count") => return Some(snap.discord_linked.to_string()),
+        (Kind::LuckPerms, "context_server") => return Some("horizon".to_owned()),
+        _ => {}
+    }
+    let p = snap.player(player?)?;
+    match kind {
+        Kind::Vault => vault(p, params),
+        Kind::LuckPerms => luckperms(p, params),
+        Kind::Essentials => essentials(p, params),
+        Kind::Discord(_) => discord(p, params),
+    }
+}
+
+/// `1234567.891` -> `1,234,567.89` (a two-digit fraction; the sign is kept).
+pub fn commas(v: f64) -> String {
+    let text = format!("{:.2}", v.abs());
+    let (int, frac) = text.split_once('.').unwrap_or((&text, "00"));
+    let mut out = String::new();
+    for (i, c) in int.chars().enumerate() {
+        if i > 0 && (int.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    format!("{}{out}.{frac}", if v < 0.0 { "-" } else { "" })
+}
+
+fn vault(p: &PlayerSnap, params: &str) -> Option<String> {
+    Some(match params {
+        "eco_balance" => format!("{}", p.balance?),
+        "eco_balance_fixed" => format!("{:.0}", p.balance?.trunc()),
+        "eco_balance_formatted" => p.balance_text.clone(),
+        "eco_balance_commas" => commas(p.balance?),
+        "group" | "rank" => p.primary_group.clone().unwrap_or_default(),
+        "groups" => p.groups.join(", "),
+        // The chat provider (LuckPerms meta) is not readable from the engine: see ENGINE_NEEDS `permission_meta`.
+        "prefix" | "suffix" | "groupprefix" | "groupsuffix" | "rankprefix" | "ranksuffix" => String::new(),
+        _ => return None,
+    })
+}
+
+fn luckperms(p: &PlayerSnap, params: &str) -> Option<String> {
+    Some(match params {
+        "primary_group_name" => p.primary_group.clone().unwrap_or_default(),
+        "groups" | "inherited_groups" => p.groups.join(", "),
+        "prefix" | "suffix" => String::new(),
+        _ => return None,
+    })
+}
+
+fn essentials(p: &PlayerSnap, params: &str) -> Option<String> {
+    Some(match params {
+        "nickname" => p.nickname.clone().unwrap_or_else(|| p.name.clone()),
+        "fly" => (p.may_fly || p.flying).to_string(),
+        "godmode" => p.invulnerable.to_string(),
+        _ => return None,
+    })
+}
+
+fn discord(p: &PlayerSnap, params: &str) -> Option<String> {
+    Some(match params {
+        "linked" => p.discord_id.is_some().to_string(),
+        "user_id" => p.discord_id.clone().unwrap_or_default(),
+        _ => return None,
+    })
+}
+
+/// DiscordSRV's `accounts.aof` (`<discord id> <uuid>` lines; `-<id>` / `-<uuid>` lines take a link away):
+/// the player -> Discord id map.
+pub fn discord_links(text: &str) -> std::collections::HashMap<u128, String> {
+    let mut links: std::collections::HashMap<String, u128> = Default::default();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix('-') {
+            for word in rest.split_whitespace().take(2) {
+                if word.len() >= 17 && word.chars().all(|c| c.is_ascii_digit()) {
+                    links.remove(word);
+                } else if let Some(u) = uuid_of(word) {
+                    links.retain(|_, v| *v != u);
+                }
+            }
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        if let (Some(id), Some(u)) = (parts.next(), parts.next().and_then(uuid_of))
+            && id.chars().all(|c| c.is_ascii_digit())
+        {
+            links.retain(|_, v| *v != u);
+            links.insert(id.to_owned(), u);
+        }
+    }
+    links.into_iter().map(|(id, u)| (u, id)).collect()
+}
+
+fn uuid_of(word: &str) -> Option<u128> {
+    let hex: String = word.chars().filter(|c| *c != '-').collect();
+    (hex.len() == 32).then(|| u128::from_str_radix(&hex, 16).ok()).flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn live() -> Live {
+        let mut p = PlayerSnap::new(1, "Steve");
+        p.primary_group = Some("admin".into());
+        p.groups = vec!["admin".into(), "default".into()];
+        p.balance = Some(1234567.891);
+        p.balance_text = "$1,234,567.89".into();
+        p.may_fly = true;
+        p.discord_id = Some("123456789012345678".into());
+        let mut s = Snapshot::default();
+        s.players.push(p);
+        s.discord_linked = 3;
+        Arc::new(Mutex::new(s))
+    }
+
+    fn ask(kind: Kind, params: &str) -> Option<String> {
+        Hook::new(live(), kind).on_request(Some(1), params)
+    }
+
+    #[test]
+    fn vault_values() {
+        assert_eq!(ask(Kind::Vault, "eco_balance_commas").unwrap(), "1,234,567.89");
+        assert_eq!(ask(Kind::Vault, "eco_balance_fixed").unwrap(), "1234567");
+        assert_eq!(ask(Kind::Vault, "eco_balance_formatted").unwrap(), "$1,234,567.89");
+        assert_eq!(ask(Kind::Vault, "group").unwrap(), "admin");
+        assert_eq!(ask(Kind::Vault, "groups").unwrap(), "admin, default");
+        assert_eq!(ask(Kind::Vault, "prefix").unwrap(), "");
+        assert_eq!(ask(Kind::Vault, "nope"), None);
+    }
+
+    #[test]
+    fn luckperms_essentials_discord() {
+        assert_eq!(ask(Kind::LuckPerms, "primary_group_name").unwrap(), "admin");
+        assert_eq!(ask(Kind::Essentials, "fly").unwrap(), "true");
+        assert_eq!(ask(Kind::Essentials, "safe_online_players").unwrap(), "1");
+        assert_eq!(ask(Kind::Discord("discord"), "user_id").unwrap(), "123456789012345678");
+        assert_eq!(ask(Kind::Discord("discordsrv"), "linked_count").unwrap(), "3");
+        assert_eq!(Hook::new(live(), Kind::Vault).on_request(None, "group"), None);
+    }
+
+    #[test]
+    fn accounts_file() {
+        let t = "111111111111111111 00000000-0000-0000-0000-000000000001\n222222222222222222 00000000-0000-0000-0000-000000000002\n-111111111111111111\n";
+        let m = discord_links(t);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[&2].as_str(), "222222222222222222");
+    }
+}

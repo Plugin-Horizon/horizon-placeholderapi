@@ -11,6 +11,7 @@
 pub mod command;
 pub mod config;
 pub mod expansion;
+pub mod hooks;
 pub mod player;
 pub mod registry;
 pub mod relational;

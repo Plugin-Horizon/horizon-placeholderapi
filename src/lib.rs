@@ -20,6 +20,7 @@ use mod_api::{
 };
 use crate::placeholderapi_core::command::{self, ParseArgs, Target};
 use crate::placeholderapi_core::config::{self, Config};
+use crate::placeholderapi_core::hooks::{self, Hook, Kind};
 use crate::placeholderapi_core::player::PlayerExpansion;
 use crate::placeholderapi_core::registry::Registry;
 use crate::placeholderapi_core::relational;
@@ -71,10 +72,19 @@ static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| {
 });
 
 /// The `player` and `server` expansions (`/papi reload` brings back one that was unregistered).
-fn builtins() -> [Arc<dyn Expansion>; 2] {
+fn builtins() -> Vec<Arc<dyn Expansion>> {
     let live: Live = LIVE.clone();
     let clock: Clock = Box::new(clock_now);
-    [Arc::new(PlayerExpansion::new(live.clone())), Arc::new(ServerExpansion::new(live, clock))]
+    let hook = |kind| -> Arc<dyn Expansion> { Arc::new(Hook::new(live.clone(), kind)) };
+    vec![
+        Arc::new(PlayerExpansion::new(live.clone())),
+        Arc::new(ServerExpansion::new(live.clone(), clock)),
+        hook(Kind::Vault),
+        hook(Kind::LuckPerms),
+        hook(Kind::Essentials),
+        hook(Kind::Discord("discord")),
+        hook(Kind::Discord("discordsrv")),
+    ]
 }
 
 /// `plugins/PlaceholderAPI/config.yml`, as the original has it; read with server.properties and by `/papi reload`.
@@ -220,6 +230,9 @@ fn paint(s: &str, rgb: u32) -> Text {
 
 fn player_snap(host: &dyn ServerHost, p: PlayerRef) -> PlayerSnap {
     let entity = p.entity();
+    let groups = p.permission_groups(host);
+    let abilities = p.abilities(host);
+    let economy = vault::economy().is_some();
     PlayerSnap {
         uuid: p.uuid(),
         name: p.name(host).unwrap_or_default(),
@@ -233,6 +246,14 @@ fn player_snap(host: &dyn ServerHost, p: PlayerRef) -> PlayerSnap {
         health: host.living(entity).and_then(|l| l.health(host)).unwrap_or(0.0),
         latency: p.latency(host).unwrap_or(0),
         xp_level: p.experience(host).map_or(0, |e| e.level),
+        primary_group: groups.primary,
+        groups: groups.groups,
+        balance: economy.then(|| vault::balance(p.uuid()).to_f64()),
+        balance_text: if economy { vault::format(vault::balance(p.uuid())) } else { String::new() },
+        may_fly: abilities.map_or(false, |a| a.may_fly),
+        flying: abilities.map_or(false, |a| a.flying),
+        invulnerable: abilities.map_or(false, |a| a.invulnerable),
+        discord_id: None,
     }
 }
 
@@ -477,13 +498,39 @@ fn info(identifier: &str) -> Vec<Reply> {
 /// Where `%server_unique_joins%` keeps the players it has seen (one hex UUID a line).
 static SEEN_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+/// DiscordSRV's linked accounts (`plugins/DiscordSRV/accounts.aof`), re-read at most every five seconds.
+fn discord_links() -> std::collections::HashMap<u128, String> {
+    static CACHE: Mutex<Option<(std::time::Instant, std::collections::HashMap<u128, String>)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, map)) = cache.as_ref()
+        && at.elapsed().as_secs() < 5
+    {
+        return map.clone();
+    }
+    let text = SEEN_FILE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|f| f.parent()?.parent()?.join("DiscordSRV").join("accounts.aof").to_str().map(str::to_owned))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    let map = hooks::discord_links(&text);
+    *cache = Some((std::time::Instant::now(), map.clone()));
+    map
+}
+
 /// Rebuilds the player snapshot the built-in expansions read.
 fn refresh(host: &mut dyn ServerHost) {
     let handles = host.players().server_players();
     let players: Vec<PlayerSnap> = handles.into_iter().map(|p| player_snap(&*host, p)).collect();
     let (rate, mspt) = host.tick_stats();
+    let links = discord_links();
     let mut snap = live();
     snap.update(players, rate, mspt);
+    snap.discord_linked = links.len();
+    for p in &mut snap.players {
+        p.discord_id = links.get(&p.uuid).cloned();
+    }
     snap.observe(clock_now().0);
     if snap.seen_dirty {
         snap.seen_dirty = false;

@@ -142,6 +142,7 @@ mod tests {
             health: 19.5,
             latency: 42,
             xp_level: 7,
+            ..PlayerSnap::new(ID, "Steve")
         }
     }
 

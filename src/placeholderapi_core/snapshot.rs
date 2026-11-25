@@ -30,6 +30,18 @@ pub struct PlayerSnap {
     /// Round-trip time in milliseconds.
     pub latency: i32,
     pub xp_level: i32,
+    /// The groups a permission provider published (`permission_groups`): the primary one, then all.
+    pub primary_group: Option<String>,
+    pub groups: Vec<String>,
+    /// The economy balance (vault service), when an economy is selected.
+    pub balance: Option<f64>,
+    /// The balance written with the economy's own format.
+    pub balance_text: String,
+    pub may_fly: bool,
+    pub flying: bool,
+    pub invulnerable: bool,
+    /// The linked Discord account id (DiscordSRV's accounts file), when linked.
+    pub discord_id: Option<String>,
 }
 
 impl PlayerSnap {
@@ -45,6 +57,14 @@ impl PlayerSnap {
             health: 20.0,
             latency: 0,
             xp_level: 0,
+            primary_group: None,
+            groups: Vec::new(),
+            balance: None,
+            balance_text: String::new(),
+            may_fly: false,
+            flying: false,
+            invulnerable: false,
+            discord_id: None,
         }
     }
 }
@@ -66,6 +86,8 @@ pub struct Snapshot {
     pub seen: HashSet<u128>,
     /// `seen` grew since the glue last saved it.
     pub seen_dirty: bool,
+    /// How many Discord accounts are linked (DiscordSRV's accounts file).
+    pub discord_linked: usize,
 }
 
 /// How many one-second samples `%server_tps_15%` averages.
@@ -82,6 +104,7 @@ impl Default for Snapshot {
             tps_samples: VecDeque::new(),
             seen: HashSet::new(),
             seen_dirty: false,
+            discord_linked: 0,
         }
     }
 }
