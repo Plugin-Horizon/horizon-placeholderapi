@@ -545,13 +545,38 @@ fn refresh(host: &mut dyn ServerHost) {
         p.discord_id = links.get(&p.uuid).cloned();
     }
     snap.observe(clock_now().0);
-    if snap.seen_dirty {
+    let wanted = snap.take_wanted();
+    let seen_text = snap.seen_dirty.then(|| {
         snap.seen_dirty = false;
-        let text: String = snap.seen.iter().map(|id| format!("{id:032x}\n")).collect();
-        drop(snap);
-        if let Some(file) = SEEN_FILE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            let _ = std::fs::write(file, text);
-        }
+        snap.seen.iter().map(|id| format!("{id:032x}\n")).collect::<String>()
+    });
+    drop(snap);
+    if let Some(text) = seen_text
+        && let Some(file) = SEEN_FILE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+    {
+        let _ = std::fs::write(file, text);
+    }
+    forward_discordsrv(host, wanted);
+}
+
+/// The payload of the `discordsrv:placeholder` service: `<uuid as 32 hex digits, or -> <identifier>`.
+fn discordsrv_payload(player: Option<u128>, params: &str) -> String {
+    match player {
+        Some(u) => format!("{u:032x} {params}"),
+        None => format!("- {params}"),
+    }
+}
+
+/// Sends the queued `%discordsrv_*%` requests to the DiscordSRV mod. No such mod, or a name it does not know:
+/// the answer stays empty and the accounts file answers.
+fn forward_discordsrv(host: &mut dyn ServerHost, wanted: Vec<(Option<u128>, String)>) {
+    for key in wanted {
+        let reply = host
+            .commands()
+            .call_mod_service("discordsrv:placeholder", discordsrv_payload(key.0, &key.1).as_bytes())
+            .ok()
+            .and_then(|r| String::from_utf8(r).ok());
+        live().store_forwarded(key, reply);
     }
 }
 
@@ -705,5 +730,16 @@ impl Hooks for PlaceholderApi {
             eprintln!("[PlaceholderAPI] {} placeholder hook(s) registered!", registry().len());
         }
         refresh(host);
+    }
+}
+
+#[cfg(test)]
+mod forward_tests {
+    use super::discordsrv_payload;
+
+    #[test]
+    fn payload_has_the_uuid_as_32_hex_digits_or_a_dash() {
+        assert_eq!(discordsrv_payload(Some(0xab), "user_id"), "000000000000000000000000000000ab user_id");
+        assert_eq!(discordsrv_payload(None, "linked_count"), "- linked_count");
     }
 }

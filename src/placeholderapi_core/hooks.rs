@@ -56,7 +56,14 @@ impl Expansion for Hook {
         names.iter().map(|n| format!("%{}_{n}%", self.identifier())).collect()
     }
     fn on_request(&self, player: Option<u128>, params: &str) -> Option<String> {
-        let snap = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let mut snap = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        // `%discordsrv_*%` goes to the DiscordSRV mod (every placeholder of the original); the linked-accounts
+        // file answers while it is absent.
+        if matches!(self.kind, Kind::Discord("discordsrv"))
+            && let Some(v) = snap.forwarded_answer(player, params)
+        {
+            return Some(v);
+        }
         answer(&snap, self.kind, player, params)
     }
 }
@@ -213,5 +220,29 @@ mod tests {
         let m = discord_links(t);
         assert_eq!(m.len(), 1);
         assert_eq!(m[&2].as_str(), "222222222222222222");
+    }
+
+    #[test]
+    fn discordsrv_forwards_and_falls_back() {
+        let l = live();
+        let hook = Hook::new(l.clone(), Kind::Discord("discordsrv"));
+        // Nothing forwarded yet: the file answers, and the request is queued.
+        assert_eq!(hook.on_request(Some(1), "user_id").unwrap(), "123456789012345678");
+        let wanted = l.lock().unwrap().take_wanted();
+        assert_eq!(wanted, vec![(Some(1), "user_id".to_owned())]);
+        // The service answers: its value wins.
+        l.lock().unwrap().store_forwarded(wanted[0].clone(), Some("Steve#1".into()));
+        assert_eq!(hook.on_request(Some(1), "user_id").unwrap(), "Steve#1");
+        // `discord_*` never forwards.
+        let old = Hook::new(l.clone(), Kind::Discord("discord"));
+        assert_eq!(old.on_request(Some(1), "user_id").unwrap(), "123456789012345678");
+        assert!(l.lock().unwrap().take_wanted().is_empty());
+        // The service had no answer (mod absent): the file again.
+        l.lock().unwrap().store_forwarded((Some(1), "linked".into()), None);
+        assert_eq!(hook.on_request(Some(1), "linked").unwrap(), "true");
+        // A stale answer is asked for again.
+        l.lock().unwrap().ticks += super::super::snapshot::FORWARD_TTL_TICKS;
+        hook.on_request(Some(1), "user_id");
+        assert_eq!(l.lock().unwrap().take_wanted(), vec![(Some(1), "user_id".to_owned())]);
     }
 }

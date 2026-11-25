@@ -2,7 +2,7 @@
 //! engine every tick by the glue. The expansions never call the engine themselves, so they work
 //! from any thread and in the tests.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 /// The state shared by the glue (writer) and the built-in expansions (readers).
@@ -88,7 +88,26 @@ pub struct Snapshot {
     pub seen_dirty: bool,
     /// How many Discord accounts are linked (DiscordSRV's accounts file).
     pub discord_linked: usize,
+    /// Answers the DiscordSRV mod gave for `%discordsrv_*%` (service `discordsrv:placeholder`), by player and
+    /// parameters; `None` when it had none (absent mod, unknown name): the local fallback answers then.
+    pub forwarded: HashMap<(Option<u128>, String), Forwarded>,
+    /// The `%discordsrv_*%` requests still to be sent to the service on the next tick.
+    pub wanted: HashSet<(Option<u128>, String)>,
+    /// Ticks seen by [`Snapshot::update`]; ages the forwarded answers.
+    pub ticks: u64,
 }
+
+/// One answer of the forwarded service and the tick it came at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Forwarded {
+    pub value: Option<String>,
+    pub tick: u64,
+}
+
+/// Ticks a forwarded answer is used before it is asked for again (two seconds).
+pub const FORWARD_TTL_TICKS: u64 = 40;
+/// The most forwarded requests sent in one tick.
+pub const FORWARD_PER_TICK: usize = 32;
 
 /// How many one-second samples `%server_tps_15%` averages.
 pub const TPS_WINDOW_SECS: usize = 900;
@@ -105,6 +124,9 @@ impl Default for Snapshot {
             seen: HashSet::new(),
             seen_dirty: false,
             discord_linked: 0,
+            forwarded: HashMap::new(),
+            wanted: HashSet::new(),
+            ticks: 0,
         }
     }
 }
@@ -125,6 +147,39 @@ impl Snapshot {
     pub fn update(&mut self, players: Vec<PlayerSnap>, rate: f32, mspt: f64) {
         self.players = players;
         self.tps = tps_of(rate, mspt);
+        self.ticks += 1;
+        // An answer nobody asked for lately is forgotten.
+        let now = self.ticks;
+        self.forwarded.retain(|_, f| now.saturating_sub(f.tick) < FORWARD_TTL_TICKS * 30);
+    }
+
+    /// The forwarded answer for a `%discordsrv_*%` request, when one is fresh. A missing or stale one is queued for
+    /// the next tick (the expansions have no host to call the service with).
+    pub fn forwarded_answer(&mut self, player: Option<u128>, params: &str) -> Option<String> {
+        let key = (player, params.to_owned());
+        match self.forwarded.get(&key) {
+            Some(f) if self.ticks.saturating_sub(f.tick) < FORWARD_TTL_TICKS => f.value.clone(),
+            _ => {
+                self.wanted.insert(key);
+                // A stale answer is still better than none while the new one is on its way.
+                self.forwarded.get(&(player, params.to_owned())).and_then(|f| f.value.clone())
+            }
+        }
+    }
+
+    /// The queued requests to send now (at most [`FORWARD_PER_TICK`]).
+    pub fn take_wanted(&mut self) -> Vec<(Option<u128>, String)> {
+        let batch: Vec<_> = self.wanted.iter().take(FORWARD_PER_TICK).cloned().collect();
+        for k in &batch {
+            self.wanted.remove(k);
+        }
+        batch
+    }
+
+    /// Keeps the service's answer (`None`: it had none).
+    pub fn store_forwarded(&mut self, key: (Option<u128>, String), value: Option<String>) {
+        let tick = self.ticks;
+        self.forwarded.insert(key, Forwarded { value, tick });
     }
 
     /// Reads `max-players` and `motd` from the text of server.properties. Keys it does not know,
