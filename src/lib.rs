@@ -223,7 +223,7 @@ fn player_snap(host: &dyn ServerHost, p: PlayerRef) -> PlayerSnap {
     PlayerSnap {
         uuid: p.uuid(),
         name: p.name(host).unwrap_or_default(),
-        nickname: host.players().player_nickname(p).flatten(),
+        nickname: p.nickname(host).flatten(),
         dimension: p
             .dimension(host)
             .map(|d| d.to_string())
@@ -231,7 +231,7 @@ fn player_snap(host: &dyn ServerHost, p: PlayerRef) -> PlayerSnap {
         position: entity.position(host).unwrap_or([0.0, 0.0, 0.0]),
         game_mode: p.game_mode(host).map_or(0, |mode| mode.id()),
         health: host.living(entity).and_then(|l| l.health(host)).unwrap_or(0.0),
-        latency: host.players().player_latency(p).unwrap_or(0),
+        latency: p.latency(host).unwrap_or(0),
         xp_level: p.experience(host).map_or(0, |e| e.level),
     }
 }
