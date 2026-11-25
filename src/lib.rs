@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use mod_api::{
-    Command, CommandArgumentValue, CommandSource, Flow, Host, Hooks, NodeDefault,
+    Command, CommandArgumentValue, CommandSource, Flow, Hooks, NodeDefault,
     PermissionGatherNodesEvent, PermissionLevel, PermissionNode, PermissionValueType,
     PlayerCommandEvent, PlayerRef, RegisterCommandsEvent, RunModCommandEvent, ServerHost,
     ServerTickEvent, ServerTickPhase, Suggestion, TabCompleteEvent, Text,
@@ -228,11 +228,24 @@ fn paint(s: &str, rgb: u32) -> Text {
     line
 }
 
+#[cfg(feature = "vault")]
+fn economy_present() -> bool { vault::economy().is_some() }
+#[cfg(not(feature = "vault"))]
+fn economy_present() -> bool { false }
+#[cfg(feature = "vault")]
+fn balance_of(id: u128) -> Option<f64> { Some(vault::balance(id).to_f64()) }
+#[cfg(not(feature = "vault"))]
+fn balance_of(_: u128) -> Option<f64> { None }
+#[cfg(feature = "vault")]
+fn balance_text(id: u128) -> String { vault::format(vault::balance(id)) }
+#[cfg(not(feature = "vault"))]
+fn balance_text(_: u128) -> String { String::new() }
+
 fn player_snap(host: &dyn ServerHost, p: PlayerRef) -> PlayerSnap {
     let entity = p.entity();
     let groups = p.permission_groups(host);
     let abilities = p.abilities(host);
-    let economy = vault::economy().is_some();
+    let economy = economy_present();
     PlayerSnap {
         uuid: p.uuid(),
         name: p.name(host).unwrap_or_default(),
@@ -248,8 +261,8 @@ fn player_snap(host: &dyn ServerHost, p: PlayerRef) -> PlayerSnap {
         xp_level: p.experience(host).map_or(0, |e| e.level),
         primary_group: groups.primary,
         groups: groups.groups,
-        balance: economy.then(|| vault::balance(p.uuid()).to_f64()),
-        balance_text: if economy { vault::format(vault::balance(p.uuid())) } else { String::new() },
+        balance: economy.then(|| balance_of(p.uuid())).flatten(),
+        balance_text: if economy { balance_text(p.uuid()) } else { String::new() },
         may_fly: abilities.map_or(false, |a| a.may_fly),
         flying: abilities.map_or(false, |a| a.flying),
         invulnerable: abilities.map_or(false, |a| a.invulnerable),

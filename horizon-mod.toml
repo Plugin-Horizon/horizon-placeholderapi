@@ -7,9 +7,9 @@ api = "0.2"
 side = "server"
 capabilities = ["registries"]
 
-# The vault economy service answers %vault_eco_balance*%. The launcher adds the Cargo alias; do not declare it in Cargo.toml.
+# The vault economy service answers %vault_eco_balance*% (optional: without it those answer nothing, as PAPI without Vault). The launcher adds the Cargo alias; do not declare it in Cargo.toml.
 [dependencies]
-vault = "^0.1"
+vault = { version = "^0.1", optional = true }
 
 [native]
 # Development build of arismoko/horizon main plus mod API additions (see README).
