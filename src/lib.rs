@@ -8,6 +8,7 @@
 
 
 pub mod placeholderapi_core;
+mod cmdkit;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -37,6 +38,30 @@ const ROOTS: [&str; 2] = ["papi", "placeholderapi"];
 /// The usages below each root: every sub command takes the rest of the line as `[args:text]`, which
 /// the core parses as before. A word that is no sub command is `<unknown:text>`, answered as PlaceholderAPI does.
 const UNKNOWN_USAGE: &str = "<unknown:text>";
+
+/// The usages below `papi` (PlaceholderAPI's `PlaceholderCommand` and its `ecloud` sub commands): the words a player types,
+/// each argument optional so a short line reaches the core's own usage text. The roots are aliases of each usage.
+fn tree_usages() -> &'static Vec<String> {
+    static USAGES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    USAGES.get_or_init(|| {
+        let mut out: Vec<String> = vec!["papi".to_owned()];
+        for label in command::LABELS {
+            out.push(match label {
+                "info" | "unregister" => format!("papi {label} [expansion:word]"),
+                "register" => format!("papi {label} [file:word]"),
+                "parse" | "bcparse" | "cmdparse" => format!("papi {label} [target:word] [placeholders:text]"),
+                "parserel" => format!("papi {label} [player1:word] [player2:word] [placeholders:text]"),
+                "ecloud" => "papi ecloud".to_owned(),
+                other => format!("papi {other}"),
+            });
+        }
+        for label in command::ECLOUD_LABELS {
+            out.push(format!("papi ecloud {label} [args:text]"));
+        }
+        out.push(format!("papi {UNKNOWN_USAGE}"));
+        out
+    })
+}
 
 /// The PlaceholderAPI version this port follows (`/papi version`, `/papi help`): the plugin version of the
 /// compared commit 27ec162 (`2.12.4-DEV` in build.gradle.kts, without the build number).
@@ -620,14 +645,14 @@ impl Hooks for PlaceholderApi {
     }
 
     fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
-        for root in ROOTS {
-            // The bare root (`/papi`) has no permission in plugin.yml: everybody gets the version.
-            event.commands.push(Command::new(root));
-            for label in command::LABELS {
-                event.commands.push(Command::new(&format!("{root} {label} [args:text]")));
-            }
-            event.commands.push(Command::new(&format!("{root} {UNKNOWN_USAGE}")));
+        // The bare root (`/papi`) has no permission in plugin.yml: everybody gets the version.
+        for usage in tree_usages() {
+            event.commands.push(Command::new(&cmdkit::ask(usage, "placeholderapi")).alias(ROOTS[1]));
         }
+    }
+
+    fn register(&self, registrar: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        cmdkit::register(registrar);
     }
 
     // Before the engine looks up the typed line: a player without the subcommand's node gets the refusal
@@ -694,19 +719,7 @@ impl Hooks for PlaceholderApi {
         // The subcommand word and its rest of the line, joined back into the line the core parses
         // (`parse <target> <message>`, `info <id>`, `list`, `reload`); a word that is no sub command
         // arrives whole as `unknown`.
-        let sub = literals.get(1).cloned().unwrap_or_default();
-        let tail = ["args", "unknown"]
-            .into_iter()
-            .find_map(|name| match event.command.argument(name) {
-                Some(CommandArgumentValue::String(s)) => Some(s.clone()),
-                _ => None,
-            })
-            .unwrap_or_default();
-        let args = match (sub.is_empty(), tail.is_empty()) {
-            (_, true) => sub,
-            (true, false) => tail,
-            (false, false) => format!("{sub} {tail}"),
-        };
+        let args = cmdkit::rebuild(tree_usages(), &event.command).split_once(' ').map(|(_, rest)| rest.to_owned()).unwrap_or_default();
         let sender = match &event.source {
             CommandSource::Player { player, permission } => {
                 Sender::Player { uuid: player.uuid(), entity: player.entity(), level: *permission }
@@ -738,6 +751,30 @@ impl Hooks for PlaceholderApi {
             eprintln!("[PlaceholderAPI] {} placeholder hook(s) registered!", registry().len());
         }
         refresh(host);
+    }
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use super::*;
+
+    #[test]
+    fn the_commands_of_the_original_are_in_the_tree() {
+        let paths = cmdkit::literal_paths(tree_usages());
+        for sub in ["help", "info", "list", "dump", "ecloud", "parse", "bcparse", "cmdparse", "parserel", "reload", "version", "register", "unregister"] {
+            assert!(paths.contains(&format!("papi {sub}")), "papi {sub}");
+        }
+        for sub in ["clear", "status", "update", "refresh", "download", "info", "list", "placeholders"] {
+            assert!(paths.contains(&format!("papi ecloud {sub}")), "papi ecloud {sub}");
+        }
+    }
+
+    #[test]
+    fn a_parse_line_is_rebuilt_from_its_arguments() {
+        let usages = tree_usages();
+        let words = ["papi".to_owned(), "parse".to_owned()];
+        let values = [("target".to_owned(), "me".to_owned()), ("placeholders".to_owned(), "%player_name% hi".to_owned())];
+        assert_eq!(cmdkit::rebuild_words(usages, &words, &values), "papi parse me %player_name% hi");
     }
 }
 
