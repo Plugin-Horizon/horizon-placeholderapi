@@ -575,6 +575,7 @@ fn discordsrv_payload(player: Option<u128>, params: &str) -> String {
 fn forward_discordsrv(host: &mut dyn ServerHost, wanted: Vec<(Option<u128>, String)>) {
     for key in wanted {
         let (service, name) = match key.1.strip_prefix("essentials:") {
+            Some(name) if name.starts_with("home") => ("huskhomes:placeholder", name),
             Some(name) => ("coresmpessentials:placeholder", name),
             None => ("discordsrv:placeholder", key.1.as_str()),
         };
