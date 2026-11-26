@@ -63,9 +63,9 @@ fn tree_usages() -> &'static Vec<String> {
     })
 }
 
-/// The PlaceholderAPI version this port follows (`/papi version`, `/papi help`): the plugin version of the
-/// compared commit 27ec162 (`2.12.4-DEV` in build.gradle.kts, without the build number).
-const PAPI_VERSION: &str = "2.12.4-DEV";
+/// The PlaceholderAPI version `/papi version` and `/papi help` print: the jar the Paper servers run (the port
+/// follows commit 27ec162, `2.12.4-DEV`, but a player must see the number of the plugin it replaces).
+const PAPI_VERSION: &str = "2.12.3";
 
 /// The operator level the nodes default to: PlaceholderAPI's `op` default.
 // PlaceholderAPI's per-subcommand nodes (`placeholderapi.parse` and so on) are declared for the permission
@@ -757,6 +757,13 @@ impl Hooks for PlaceholderApi {
 #[cfg(test)]
 mod tree_tests {
     use super::*;
+
+    #[test]
+    fn papi_prints_the_version_of_the_paper_jar() {
+        // Paper: "PlaceholderAPI (2.12.3)" and "PlaceholderAPI - Help Menu - (2.12.3)"
+        assert_eq!(command::version_lines(PAPI_VERSION)[0], "&b&lPlaceholderAPI &7(&f2.12.3&7)");
+        assert!(command::help_lines(PAPI_VERSION)[0].contains("&f2.12.3&7)"));
+    }
 
     #[test]
     fn the_commands_of_the_original_are_in_the_tree() {
