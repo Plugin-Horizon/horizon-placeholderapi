@@ -33,6 +33,11 @@ pub struct PlayerSnap {
     /// The groups a permission provider published (`permission_groups`): the primary one, then all.
     pub primary_group: Option<String>,
     pub groups: Vec<String>,
+    /// The prefix and suffix the provider published for the player (`permission_meta`).
+    pub prefix: Option<String>,
+    pub suffix: Option<String>,
+    /// `(group, prefix, suffix)` of each group that has one.
+    pub group_meta: Vec<(String, Option<String>, Option<String>)>,
     /// The economy balance (vault service), when an economy is selected.
     pub balance: Option<f64>,
     /// The balance written with the economy's own format.
@@ -59,6 +64,9 @@ impl PlayerSnap {
             xp_level: 0,
             primary_group: None,
             groups: Vec::new(),
+            prefix: None,
+            suffix: None,
+            group_meta: Vec::new(),
             balance: None,
             balance_text: String::new(),
             may_fly: false,

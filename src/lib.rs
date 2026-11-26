@@ -244,6 +244,7 @@ fn balance_text(_: u128) -> String { String::new() }
 fn player_snap(host: &dyn ServerHost, p: PlayerRef) -> PlayerSnap {
     let entity = p.entity();
     let groups = p.permission_groups(host);
+    let meta = p.permission_meta(host);
     let abilities = p.abilities(host);
     let economy = economy_present();
     PlayerSnap {
@@ -261,6 +262,9 @@ fn player_snap(host: &dyn ServerHost, p: PlayerRef) -> PlayerSnap {
         xp_level: p.experience(host).map_or(0, |e| e.level),
         primary_group: groups.primary,
         groups: groups.groups,
+        prefix: meta.prefix,
+        suffix: meta.suffix,
+        group_meta: meta.groups.into_iter().map(|g| (g.group, g.prefix, g.suffix)).collect(),
         balance: economy.then(|| balance_of(p.uuid())).flatten(),
         balance_text: if economy { balance_text(p.uuid()) } else { String::new() },
         may_fly: abilities.map_or(false, |a| a.may_fly),

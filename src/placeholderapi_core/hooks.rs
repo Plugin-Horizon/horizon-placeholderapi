@@ -107,8 +107,10 @@ fn vault(p: &PlayerSnap, params: &str) -> Option<String> {
         "eco_balance_commas" => commas(p.balance?),
         "group" | "rank" => p.primary_group.clone().unwrap_or_default(),
         "groups" => p.groups.join(", "),
-        // The chat provider (LuckPerms meta) is not readable from the engine: see ENGINE_NEEDS `permission_meta`.
-        "prefix" | "suffix" | "groupprefix" | "groupsuffix" | "rankprefix" | "ranksuffix" => String::new(),
+        "prefix" => meta(p, false, false),
+        "suffix" => meta(p, true, false),
+        "groupprefix" | "rankprefix" => meta(p, false, true),
+        "groupsuffix" | "ranksuffix" => meta(p, true, true),
         _ => return None,
     })
 }
@@ -117,9 +119,21 @@ fn luckperms(p: &PlayerSnap, params: &str) -> Option<String> {
     Some(match params {
         "primary_group_name" => p.primary_group.clone().unwrap_or_default(),
         "groups" | "inherited_groups" => p.groups.join(", "),
-        "prefix" | "suffix" => String::new(),
+        "prefix" => meta(p, false, false),
+        "suffix" => meta(p, true, false),
         _ => return None,
     })
+}
+
+/// The prefix or suffix a provider published (Vault's `getPlayerPrefix`, `getGroupPrefix`): the player's own,
+/// falling back to the primary group's; `group_only` reads the primary group's alone.
+fn meta(p: &PlayerSnap, suffix: bool, group_only: bool) -> String {
+    let own = if suffix { &p.suffix } else { &p.prefix };
+    let group = p.primary_group.as_deref().and_then(|g| {
+        p.group_meta.iter().find(|(name, _, _)| name.eq_ignore_ascii_case(g)).and_then(|(_, pre, suf)| if suffix { suf.clone() } else { pre.clone() })
+    });
+    let value = if group_only { group } else { own.clone().or(group) };
+    value.unwrap_or_default()
 }
 
 fn essentials(p: &PlayerSnap, params: &str) -> Option<String> {
@@ -179,6 +193,8 @@ mod tests {
         let mut p = PlayerSnap::new(1, "Steve");
         p.primary_group = Some("admin".into());
         p.groups = vec!["admin".into(), "default".into()];
+        p.suffix = Some("&7*".into());
+        p.group_meta = vec![("admin".into(), Some("&c[Admin] ".into()), None)];
         p.balance = Some(1234567.891);
         p.balance_text = "$1,234,567.89".into();
         p.may_fly = true;
@@ -200,7 +216,11 @@ mod tests {
         assert_eq!(ask(Kind::Vault, "eco_balance_formatted").unwrap(), "$1,234,567.89");
         assert_eq!(ask(Kind::Vault, "group").unwrap(), "admin");
         assert_eq!(ask(Kind::Vault, "groups").unwrap(), "admin, default");
-        assert_eq!(ask(Kind::Vault, "prefix").unwrap(), "");
+        assert_eq!(ask(Kind::Vault, "prefix").unwrap(), "&c[Admin] ");
+        assert_eq!(ask(Kind::Vault, "suffix").unwrap(), "&7*");
+        assert_eq!(ask(Kind::Vault, "groupprefix").unwrap(), "&c[Admin] ");
+        assert_eq!(ask(Kind::LuckPerms, "prefix").unwrap(), "&c[Admin] ");
+        assert_eq!(ask(Kind::Vault, "groupsuffix").unwrap(), "");
         assert_eq!(ask(Kind::Vault, "nope"), None);
     }
 

@@ -184,8 +184,8 @@ What does not work yet on arismoko/horizon (each is marked `TODO(arismoko-api: .
 mods have: the groups a permission provider published (`%vault_group%`, `%vault_groups%`, `%luckperms_primary_group_name%`),
 the vault economy (`%vault_eco_balance%`, `_fixed`, `_formatted`, `_commas`), the player's abilities and nickname
 (`%essentials_nickname%`, `_fly`, `_godmode`, `_safe_online_players`) and DiscordSRV's `accounts.aof`
-(`%discord_linked%`, `%discord_user_id%`, `%discord_linked_count%`). Prefix and suffix placeholders answer an empty text
-(the original's answer without a chat provider) until the engine can read provider meta (ENGINE_NEEDS `permission_meta`).
+(`%discord_linked%`, `%discord_user_id%`, `%discord_linked_count%`). `%vault_prefix%`, `_suffix`, `_groupprefix`, `_groupsuffix`, `_rankprefix`, `_ranksuffix` and `%luckperms_prefix%`/`_suffix%` read
+the prefix and suffix the provider published (`PlayerRef::permission_meta`, round 8); empty when it published none.
 Other mods can register richer expansions of the same identifier after unregistering these.
 
 ## Licence and origin
