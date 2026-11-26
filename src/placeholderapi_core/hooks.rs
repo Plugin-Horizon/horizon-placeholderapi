@@ -50,22 +50,35 @@ impl Expansion for Hook {
                 "prefix", "suffix", "groupprefix", "groupsuffix", "rankprefix", "ranksuffix",
             ],
             Kind::LuckPerms => &["primary_group_name", "groups", "inherited_groups", "prefix", "suffix", "context_server"],
-            Kind::Essentials => &["nickname", "fly", "godmode", "safe_online_players"],
-            Kind::Discord(_) => &["linked", "user_id", "linked_count"],
+            Kind::Essentials => &["nickname", "fly", "godmode", "safe_online_players", "afk", "afk_reason", "vanished", "vanished_players", "homes_count", "kit_is_available_<kit>", "kit_last_use_<kit>", "kit_time_until_available_<kit>"],
+            Kind::Discord(_) => &["linked", "user_id", "linked_count", "user_name", "user_roles"],
         };
         names.iter().map(|n| format!("%{}_{n}%", self.identifier())).collect()
     }
     fn on_request(&self, player: Option<u128>, params: &str) -> Option<String> {
         let mut snap = self.live.lock().unwrap_or_else(|e| e.into_inner());
         // `%discordsrv_*%` goes to the DiscordSRV mod (every placeholder of the original); the linked-accounts
-        // file answers while it is absent.
-        if matches!(self.kind, Kind::Discord("discordsrv"))
-            && let Some(v) = snap.forwarded_answer(player, params)
+        // file answers while it is absent. `%discord_user_name%`/`_roles%` come from its member cache, and the
+        // `%essentials_*%` values of afk, vanish, kits and homes from the Essentials mod (key `essentials:<name>`).
+        let forward = match self.kind {
+            Kind::Discord("discordsrv") => Some(params.to_owned()),
+            Kind::Discord(_) if matches!(params, "user_name" | "user_roles") => Some(params.to_owned()),
+            Kind::Essentials if is_essentials_state(params) => Some(format!("essentials:{params}")),
+            _ => None,
+        };
+        if let Some(key) = forward
+            && let Some(v) = snap.forwarded_answer(player, &key)
         {
             return Some(v);
         }
         answer(&snap, self.kind, player, params)
     }
+}
+
+/// The `%essentials_*%` values only the owning mod knows: afk, vanish, kits and homes.
+pub fn is_essentials_state(params: &str) -> bool {
+    matches!(params, "afk" | "afk_reason" | "afk_players_count" | "vanished" | "vanished_players" | "homes_count" | "homes_set" | "homes_max")
+        || ["kit_", "home_"].iter().any(|p| params.starts_with(p))
 }
 
 fn answer(snap: &Snapshot, kind: Kind, player: Option<u128>, params: &str) -> Option<String> {
@@ -257,6 +270,13 @@ mod tests {
         let old = Hook::new(l.clone(), Kind::Discord("discord"));
         assert_eq!(old.on_request(Some(1), "user_id").unwrap(), "123456789012345678");
         assert!(l.lock().unwrap().take_wanted().is_empty());
+        // ... except the member cache values, which have no file fallback.
+        assert_eq!(old.on_request(Some(1), "user_name"), None);
+        assert_eq!(l.lock().unwrap().take_wanted(), vec![(Some(1), "user_name".to_owned())]);
+        let ess = Hook::new(l.clone(), Kind::Essentials);
+        assert_eq!(ess.on_request(Some(1), "afk"), None);
+        assert_eq!(l.lock().unwrap().take_wanted(), vec![(Some(1), "essentials:afk".to_owned())]);
+        assert_eq!(ess.on_request(Some(1), "fly").unwrap(), "true");
         // The service had no answer (mod absent): the file again.
         l.lock().unwrap().store_forwarded((Some(1), "linked".into()), None);
         assert_eq!(hook.on_request(Some(1), "linked").unwrap(), "true");

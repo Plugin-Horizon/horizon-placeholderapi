@@ -575,9 +575,13 @@ fn discordsrv_payload(player: Option<u128>, params: &str) -> String {
 /// the answer stays empty and the accounts file answers.
 fn forward_discordsrv(host: &mut dyn ServerHost, wanted: Vec<(Option<u128>, String)>) {
     for key in wanted {
+        let (service, name) = match key.1.strip_prefix("essentials:") {
+            Some(name) => ("coresmpessentials:placeholder", name),
+            None => ("discordsrv:placeholder", key.1.as_str()),
+        };
         let reply = host
             .commands()
-            .call_mod_service("discordsrv:placeholder", discordsrv_payload(key.0, &key.1).as_bytes())
+            .call_mod_service(service, discordsrv_payload(key.0, name).as_bytes())
             .ok()
             .and_then(|r| String::from_utf8(r).ok());
         live().store_forwarded(key, reply);
