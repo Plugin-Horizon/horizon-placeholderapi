@@ -15,6 +15,9 @@ pub enum Kind {
     Essentials,
     /// `discord` and `discordsrv` are the same expansion under two identifiers.
     Discord(&'static str),
+    /// An expansion another mod owns (`skinsrestorer`, `citizens`, `voicechat`): every request goes to its
+    /// `<id>:placeholder` service (key `<id>:<params>`); only the identifier and the names are known here.
+    Mod(&'static str),
 }
 
 pub struct Hook {
@@ -34,14 +37,24 @@ impl Expansion for Hook {
             Kind::Vault => "vault",
             Kind::LuckPerms => "luckperms",
             Kind::Essentials => "essentials",
-            Kind::Discord(id) => id,
+            Kind::Discord(id) | Kind::Mod(id) => id,
         }
     }
     fn author(&self) -> &str {
-        BUILTIN_AUTHOR
+        match self.kind {
+            Kind::Mod("skinsrestorer") => "knat, AlexProgrammerDE, Th3Tr0LLeR, McLive, DoNotSpamPls",
+            Kind::Mod("citizens") => "fullwall",
+            Kind::Mod("voicechat") => "henkelmax",
+            _ => BUILTIN_AUTHOR,
+        }
     }
     fn version(&self) -> &str {
-        VERSION
+        match self.kind {
+            Kind::Mod("skinsrestorer") => "15.12.7-SNAPSHOT",
+            Kind::Mod("citizens") => "1.0.0",
+            Kind::Mod("voicechat") => "2.6.27",
+            _ => VERSION,
+        }
     }
     fn placeholders(&self) -> Vec<String> {
         let names: &[&str] = match self.kind {
@@ -52,6 +65,14 @@ impl Expansion for Hook {
             Kind::LuckPerms => &["primary_group_name", "groups", "inherited_groups", "prefix", "suffix", "context_server"],
             Kind::Essentials => &["nickname", "fly", "godmode", "safe_online_players", "afk", "afk_reason", "vanished", "vanished_players", "homes_count", "kit_is_available_<kit>", "kit_last_use_<kit>", "kit_time_until_available_<kit>"],
             Kind::Discord(_) => &["linked", "user_id", "linked_count", "user_name", "user_roles"],
+            Kind::Mod("skinsrestorer") => &[
+                "skin_name", "skin_name_or_empty", "skin_name_or_player_name", "texture_url", "texture_url_or_empty",
+                "texture_url_or_steve", "texture_url_or_alex", "texture_id", "texture_id_or_empty", "texture_id_or_steve",
+                "texture_id_or_alex",
+            ],
+            Kind::Mod("citizens") => &["selected_npc_name", "selected_npc_id", "selected_npc_uuid", "nearest_npc_id"],
+            Kind::Mod("voicechat") => &["installed", "not_installed", "disabled"],
+            Kind::Mod(_) => &[],
         };
         names.iter().map(|n| format!("%{}_{n}%", self.identifier())).collect()
     }
@@ -64,6 +85,7 @@ impl Expansion for Hook {
             Kind::Discord("discordsrv") => Some(params.to_owned()),
             Kind::Discord(_) if matches!(params, "user_name" | "user_roles") => Some(params.to_owned()),
             Kind::Essentials if is_essentials_state(params) => Some(format!("essentials:{params}")),
+            Kind::Mod(id) => Some(format!("{id}:{params}")),
             _ => None,
         };
         if let Some(key) = forward
@@ -95,6 +117,7 @@ fn answer(snap: &Snapshot, kind: Kind, player: Option<u128>, params: &str) -> Op
         Kind::LuckPerms => luckperms(p, params),
         Kind::Essentials => essentials(p, params),
         Kind::Discord(_) => discord(p, params),
+        Kind::Mod(_) => None,
     }
 }
 
@@ -245,6 +268,19 @@ mod tests {
         assert_eq!(ask(Kind::Discord("discord"), "user_id").unwrap(), "123456789012345678");
         assert_eq!(ask(Kind::Discord("discordsrv"), "linked_count").unwrap(), "3");
         assert_eq!(Hook::new(live(), Kind::Vault).on_request(None, "group"), None);
+    }
+
+    #[test]
+    fn a_mods_expansion_is_listed_and_asks_the_mods_service() {
+        // Paper (round 2): `/papi info <tab>` lists citizens, skinsrestorer, voicechat.
+        let l = live();
+        let hook = Hook::new(l.clone(), Kind::Mod("skinsrestorer"));
+        assert_eq!(hook.identifier(), "skinsrestorer");
+        assert!(hook.placeholders().contains(&"%skinsrestorer_skin_name%".to_owned()));
+        assert_eq!(hook.on_request(Some(1), "skin_name"), None);
+        assert_eq!(l.lock().unwrap().take_wanted(), vec![(Some(1), "skinsrestorer:skin_name".to_owned())]);
+        l.lock().unwrap().store_forwarded((Some(1), "skinsrestorer:skin_name".into()), Some("Notch".into()));
+        assert_eq!(hook.on_request(Some(1), "skin_name").as_deref(), Some("Notch"));
     }
 
     #[test]

@@ -109,6 +109,9 @@ fn builtins() -> Vec<Arc<dyn Expansion>> {
         hook(Kind::Essentials),
         hook(Kind::Discord("discord")),
         hook(Kind::Discord("discordsrv")),
+        hook(Kind::Mod("citizens")),
+        hook(Kind::Mod("skinsrestorer")),
+        hook(Kind::Mod("voicechat")),
     ]
 }
 
@@ -602,7 +605,10 @@ fn forward_discordsrv(host: &mut dyn ServerHost, wanted: Vec<(Option<u128>, Stri
         let (service, name) = match key.1.strip_prefix("essentials:") {
             Some(name) if name.starts_with("home") => ("huskhomes:placeholder", name),
             Some(name) => ("coresmpessentials:placeholder", name),
-            None => ("discordsrv:placeholder", key.1.as_str()),
+            None => match ["skinsrestorer", "citizens", "voicechat"].iter().find_map(|id| key.1.strip_prefix(&format!("{id}:")).map(|n| (*id, n))) {
+                Some((id, name)) => (match id { "skinsrestorer" => "skinsrestorer:placeholder", "citizens" => "citizens:placeholder", _ => "voicechat:placeholder" }, name),
+                None => ("discordsrv:placeholder", key.1.as_str()),
+            },
         };
         let reply = host
             .commands()
