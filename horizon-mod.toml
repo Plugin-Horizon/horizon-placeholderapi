@@ -1,6 +1,6 @@
 id = "placeholderapi"
 name = "PlaceholderAPI"
-version = "1.001.0"
+version = "1.1.0"
 description = "PlaceholderAPI's %placeholder% and {placeholder} parsing, the expansion registry other mods register into, and /papi."
 authors = ["LionSpacer"]
 api = "0.2"
